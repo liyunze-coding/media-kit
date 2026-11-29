@@ -1,6 +1,7 @@
 .env
 data/
-backend/node_modules/
+backend/media-kit
+backend/media-kit.exe
 frontend/node_modules/
 frontend/dist/
 .zed/

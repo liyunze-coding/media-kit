@@ -2,6 +2,8 @@
 .gitignore
 data
 backend/data
+backend/media-kit
+backend/media-kit.exe
 backend/node_modules
 backend/target
 frontend/node_modules
