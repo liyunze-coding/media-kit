@@ -8,25 +8,25 @@ RUN npm install
 COPY frontend/ ./
 RUN npm run build
 
-# ---- Backend dependencies ----
-FROM oven/bun:1-alpine AS backend-deps
+# ---- Backend build ----
+FROM golang:1.26-alpine AS backend
 WORKDIR /app/backend
 
-COPY backend/package.json backend/bun.lock ./
-RUN bun install --frozen-lockfile --production
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+
+COPY backend/*.go ./
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/media-kit .
 
 # ---- Runtime ----
-FROM oven/bun:1-alpine
+FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 
 WORKDIR /app
-COPY --from=backend-deps /app/backend/node_modules ./backend/node_modules
-COPY backend/package.json backend/tsconfig.json ./backend/
-COPY backend/src ./backend/src
+COPY --from=backend /app/media-kit ./media-kit
 COPY --from=frontend /app/frontend/dist ./frontend/dist
 
-ENV NODE_ENV=production \
-    STATIC_DIR=/app/frontend/dist \
+ENV STATIC_DIR=/app/frontend/dist \
     DATABASE_PATH=/app/data/media_kit.db
 
 RUN addgroup -S app \
@@ -37,4 +37,4 @@ RUN addgroup -S app \
 USER app
 EXPOSE 3000
 
-CMD ["bun", "run", "backend/src/index.ts"]
+CMD ["/app/media-kit"]

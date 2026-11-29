@@ -3,7 +3,7 @@
 A minimal media kit for **RythonDev** with live Twitch analytics and a small CMS for
 text content and YouTube / TikTok / Instagram follower counts.
 
-- **Backend:** TypeScript (Elysia on Bun) + SQLite (`bun:sqlite`)
+- **Backend:** Go (`net/http`) + SQLite (`modernc.org/sqlite`)
 - **Frontend:** Svelte 5 + Vite
 - **Caching:** in-memory cache with a 5 minute TTL
 - **Deployment:** Docker + Docker Compose
@@ -51,10 +51,9 @@ cp .env.example .env
 Install dependencies and run the backend and frontend in two terminals:
 
 ```bash
-# terminal 1 (backend — Bun/Elysia → http://localhost:3000)
+# terminal 1 (backend — Go → http://localhost:3000)
 cd backend
-bun install
-bun run dev
+go run .
 
 # terminal 2 (frontend — Vite → http://localhost:5173)
 cd frontend
@@ -68,9 +67,9 @@ The Vite dev server proxies `/api` and `/uploads` requests to `http://localhost:
 
 ```bash
 cd frontend && bun install && bun run build
-cd ../backend && bun install
+cd ../backend && go build -o media-kit .
 cd ..
-DATABASE_PATH=./data/media_kit.db STATIC_DIR=./frontend/dist bun run backend/src/index.ts
+DATABASE_PATH=./data/media_kit.db STATIC_DIR=./frontend/dist ./backend/media-kit
 ```
 
 This builds the frontend to `frontend/dist` and serves the whole app (static site + API)
