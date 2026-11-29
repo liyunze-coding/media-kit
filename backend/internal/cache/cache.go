@@ -1,4 +1,4 @@
-package main
+package cache
 
 import (
 	"sync"
@@ -15,7 +15,7 @@ type Cache struct {
 	store map[string]cacheEntry
 }
 
-func NewCache() *Cache {
+func New() *Cache {
 	return &Cache{
 		store: make(map[string]cacheEntry),
 	}

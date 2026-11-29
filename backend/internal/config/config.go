@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bufio"
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-type AppConfig struct {
+type Config struct {
 	DatabasePath       string
 	UploadsDir         string
 	StaticDir          string
@@ -99,10 +99,10 @@ func isASCIIWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
-// loadEnvFile loads `.env` from startDir (or the current working directory if empty),
+// LoadEnvFile loads `.env` from startDir (or the current working directory if empty),
 // walking up parent directories until one is found. Existing environment variables
 // are never overwritten.
-func loadEnvFile(startDir string) {
+func LoadEnvFile(startDir string) {
 	if startDir == "" {
 		var err error
 		startDir, err = os.Getwd()
@@ -152,7 +152,7 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func loadConfig() AppConfig {
+func Load() Config {
 	databasePath := envOr("DATABASE_PATH", "data/media_kit.db")
 
 	uploadsDir, hasUploadsDir := os.LookupEnv("UPLOADS_DIR")
@@ -165,7 +165,7 @@ func loadConfig() AppConfig {
 		port = parsed
 	}
 
-	return AppConfig{
+	return Config{
 		DatabasePath:       databasePath,
 		UploadsDir:         uploadsDir,
 		StaticDir:          envOr("STATIC_DIR", "frontend/dist"),

@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -13,6 +13,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"media-kit/backend/internal/config"
+	"media-kit/backend/internal/db"
 )
 
 func basicAuth(user, pass string) string {
@@ -22,7 +25,7 @@ func basicAuth(user, pass string) string {
 type testEnv struct {
 	tempDir    string
 	db         *sql.DB
-	config     AppConfig
+	config     config.Config
 	authHeader string
 }
 
@@ -47,7 +50,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("write hello.txt: %v", err)
 	}
 
-	cfg := AppConfig{
+	cfg := config.Config{
 		DatabasePath:       dbPath,
 		UploadsDir:         uploadsDir,
 		StaticDir:          staticDir,
@@ -59,17 +62,17 @@ func setupTestEnv(t *testing.T) *testEnv {
 		Port:               3000,
 	}
 
-	db, err := openDatabase(dbPath)
+	database, err := db.Open(dbPath)
 	if err != nil {
-		t.Fatalf("openDatabase: %v", err)
+		t.Fatalf("db.Open: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = db.Close()
+		_ = database.Close()
 	})
 
 	return &testEnv{
 		tempDir:    tempDir,
-		db:         db,
+		db:         database,
 		config:     cfg,
 		authHeader: basicAuth(cfg.AdminUser, cfg.AdminPassword),
 	}
@@ -95,7 +98,7 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder, dst any) {
 
 func TestSeedDefaultDataAndMediaKit(t *testing.T) {
 	env := setupTestEnv(t)
-	app := createApp(AppDependencies{DB: env.db, Config: env.config})
+	app := New(Dependencies{DB: env.db, Config: env.config})
 
 	rec := doReq(t, app, http.MethodGet, "http://localhost/api/media-kit", nil, nil)
 	if rec.Code != http.StatusOK {
@@ -103,14 +106,14 @@ func TestSeedDefaultDataAndMediaKit(t *testing.T) {
 	}
 
 	var body struct {
-		Content            map[string]string   `json:"content"`
-		Platforms          []Platform          `json:"platforms"`
-		MonthlyViews       []MonthlyViews      `json:"monthly_views"`
-		Collabs            []Collab            `json:"collabs"`
-		Twitch             map[string]any      `json:"twitch"`
-		TwitchLocations    []TwitchLocation    `json:"twitch_locations"`
-		AudienceGenders    []AudienceGender    `json:"audience_genders"`
-		AudienceAgeGenders []AudienceAgeGender `json:"audience_age_genders"`
+		Content            map[string]string      `json:"content"`
+		Platforms          []db.Platform          `json:"platforms"`
+		MonthlyViews       []db.MonthlyViews      `json:"monthly_views"`
+		Collabs            []db.Collab            `json:"collabs"`
+		Twitch             map[string]any         `json:"twitch"`
+		TwitchLocations    []db.TwitchLocation    `json:"twitch_locations"`
+		AudienceGenders    []db.AudienceGender    `json:"audience_genders"`
+		AudienceAgeGenders []db.AudienceAgeGender `json:"audience_age_genders"`
 	}
 	decodeBody(t, rec, &body)
 
@@ -168,7 +171,7 @@ func TestSeedDefaultDataAndMediaKit(t *testing.T) {
 
 func TestAuthVerifyAndAdminRejection(t *testing.T) {
 	env := setupTestEnv(t)
-	app := createApp(AppDependencies{DB: env.db, Config: env.config})
+	app := New(Dependencies{DB: env.db, Config: env.config})
 
 	if rec := doReq(t, app, http.MethodGet, "http://localhost/api/admin/verify", nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", rec.Code)
@@ -207,7 +210,7 @@ func TestAuthVerifyAndAdminRejection(t *testing.T) {
 
 func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 	env := setupTestEnv(t)
-	app := createApp(AppDependencies{DB: env.db, Config: env.config})
+	app := New(Dependencies{DB: env.db, Config: env.config})
 	authJSON := map[string]string{
 		"Content-Type":  "application/json",
 		"Authorization": env.authHeader,
@@ -255,7 +258,7 @@ func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", platformsRec.Code, platformsRec.Body.String())
 	}
 	var platformsResp struct {
-		Platforms []Platform `json:"platforms"`
+		Platforms []db.Platform `json:"platforms"`
 	}
 	decodeBody(t, platformsRec, &platformsResp)
 	if len(platformsResp.Platforms) != 3 ||
@@ -284,7 +287,7 @@ func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", goodViews.Code, goodViews.Body.String())
 	}
 	var viewsResp struct {
-		MonthlyViews []MonthlyViews `json:"monthly_views"`
+		MonthlyViews []db.MonthlyViews `json:"monthly_views"`
 	}
 	decodeBody(t, goodViews, &viewsResp)
 	foundYT := false
@@ -314,7 +317,7 @@ func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", goodCollab.Code, goodCollab.Body.String())
 	}
 	var collabResp struct {
-		Collabs []Collab `json:"collabs"`
+		Collabs []db.Collab `json:"collabs"`
 	}
 	decodeBody(t, goodCollab, &collabResp)
 	if len(collabResp.Collabs) != 1 || collabResp.Collabs[0].Name != "Acme" {
@@ -345,7 +348,7 @@ func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", gendersRec.Code, gendersRec.Body.String())
 	}
 	var gendersResp struct {
-		AudienceGenders []AudienceGender `json:"audience_genders"`
+		AudienceGenders []db.AudienceGender `json:"audience_genders"`
 	}
 	decodeBody(t, gendersRec, &gendersResp)
 	if len(gendersResp.AudienceGenders) != 2 ||
@@ -369,9 +372,9 @@ func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected 200, got %d", stateRec.Code)
 	}
 	var state struct {
-		TwitchLocations    []TwitchLocation    `json:"twitch_locations"`
-		AudienceGenders    []AudienceGender    `json:"audience_genders"`
-		AudienceAgeGenders []AudienceAgeGender `json:"audience_age_genders"`
+		TwitchLocations    []db.TwitchLocation    `json:"twitch_locations"`
+		AudienceGenders    []db.AudienceGender    `json:"audience_genders"`
+		AudienceAgeGenders []db.AudienceAgeGender `json:"audience_age_genders"`
 	}
 	decodeBody(t, stateRec, &state)
 	if len(state.TwitchLocations) != 2 || len(state.AudienceGenders) != 2 || len(state.AudienceAgeGenders) != 2 {
@@ -381,7 +384,7 @@ func TestAdminCRUDAndCacheInvalidation(t *testing.T) {
 
 func TestImageUploadValidationServingAndTraversal(t *testing.T) {
 	env := setupTestEnv(t)
-	app := createApp(AppDependencies{DB: env.db, Config: env.config})
+	app := New(Dependencies{DB: env.db, Config: env.config})
 
 	// Invalid content type
 	badType := doReq(t, app, http.MethodPost, "http://localhost/api/admin/upload",
@@ -465,7 +468,7 @@ func TestImageUploadValidationServingAndTraversal(t *testing.T) {
 
 func TestStaticServingAndTraversal(t *testing.T) {
 	env := setupTestEnv(t)
-	app := createApp(AppDependencies{DB: env.db, Config: env.config})
+	app := New(Dependencies{DB: env.db, Config: env.config})
 
 	root := doReq(t, app, http.MethodGet, "http://localhost/", nil, nil)
 	if root.Code != http.StatusOK || !strings.Contains(root.Body.String(), "<body>ok</body>") {
@@ -529,7 +532,7 @@ func TestTwitchHelixIntegration(t *testing.T) {
 		}
 	})
 
-	app := createApp(AppDependencies{DB: env.db, Config: cfg, HTTPClient: mockClient})
+	app := New(Dependencies{DB: env.db, Config: cfg, HTTPClient: mockClient})
 	rec := doReq(t, app, http.MethodGet, "http://localhost/api/media-kit", nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -557,197 +560,5 @@ func TestTwitchHelixIntegration(t *testing.T) {
 		lastStream["view_count"] != float64(320) ||
 		lastStream["url"] != "https://twitch.tv/videos/1" {
 		t.Fatalf("unexpected last_stream: %#v", lastStream)
-	}
-}
-
-func TestLegacyMigrationAndExistingSQLiteDataPreservation(t *testing.T) {
-	tempDir := t.TempDir()
-
-	// 1. Legacy schema with avg_reach and without sort_order + retired content
-	legacyPath := filepath.Join(tempDir, "legacy.db")
-	rawDB, err := sql.Open("sqlite", legacyPath)
-	if err != nil {
-		t.Fatalf("open legacy db: %v", err)
-	}
-	_, err = rawDB.Exec(`
-		CREATE TABLE content (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-		INSERT INTO content VALUES ('twitch_avg_reach', '100', 1);
-		INSERT INTO content VALUES ('brand_name', 'CustomBrand', 1);
-		CREATE TABLE platforms (
-			name TEXT PRIMARY KEY,
-			handle TEXT NOT NULL DEFAULT '',
-			url TEXT NOT NULL DEFAULT '',
-			followers INTEGER NOT NULL DEFAULT 0,
-			avg_reach INTEGER NOT NULL DEFAULT 0,
-			updated_at INTEGER NOT NULL
-		);
-		INSERT INTO platforms VALUES ('youtube', '@yt', 'https://yt', 10, 5, 1);
-	`)
-	if err != nil {
-		t.Fatalf("seed legacy db: %v", err)
-	}
-	_ = rawDB.Close()
-
-	migrated, err := openDatabase(legacyPath)
-	if err != nil {
-		t.Fatalf("openDatabase on legacy db: %v", err)
-	}
-	defer migrated.Close()
-
-	hasAvgReach, err := columnExists(migrated, "platforms", "avg_reach")
-	if err != nil || hasAvgReach {
-		t.Fatalf("expected avg_reach column dropped, hasAvgReach=%v err=%v", hasAvgReach, err)
-	}
-	hasSortOrder, err := columnExists(migrated, "platforms", "sort_order")
-	if err != nil || !hasSortOrder {
-		t.Fatalf("expected sort_order column added, hasSortOrder=%v err=%v", hasSortOrder, err)
-	}
-
-	content, err := getContent(migrated)
-	if err != nil {
-		t.Fatalf("getContent: %v", err)
-	}
-	if _, exists := content["twitch_avg_reach"]; exists {
-		t.Fatalf("expected retired content key twitch_avg_reach removed")
-	}
-	if content["brand_name"] != "CustomBrand" {
-		t.Fatalf("expected existing content preserved, got %q", content["brand_name"])
-	}
-
-	platforms, err := getPlatforms(migrated)
-	if err != nil {
-		t.Fatalf("getPlatforms: %v", err)
-	}
-	foundCustomYT := false
-	for _, p := range platforms {
-		if p.Name == "youtube" && p.Handle == "@yt" && p.Followers == 10 {
-			foundCustomYT = true
-		}
-	}
-	if !foundCustomYT {
-		t.Fatalf("expected existing youtube platform preserved, got %#v", platforms)
-	}
-
-	// 2. Existing SQLite databases on disk (copied to temp so we never mutate local data)
-	for _, candidate := range []string{
-		filepath.Join("data", "media_kit.db"),
-		filepath.Join("..", "data", "media_kit.db"),
-	} {
-		data, err := os.ReadFile(candidate)
-		if err != nil {
-			continue
-		}
-		copyPath := filepath.Join(tempDir, strings.ReplaceAll(candidate, string(filepath.Separator), "_"))
-		if err := os.WriteFile(copyPath, data, 0o644); err != nil {
-			t.Fatalf("copy db %s: %v", candidate, err)
-		}
-
-		// Snapshot row counts before opening with Go backend
-		beforeDB, err := sql.Open("sqlite", copyPath)
-		if err != nil {
-			t.Fatalf("open before db: %v", err)
-		}
-		beforeContent, err := getContent(beforeDB)
-		if err != nil {
-			t.Fatalf("read before content: %v", err)
-		}
-		beforePlatforms, err := getPlatforms(beforeDB)
-		if err != nil {
-			t.Fatalf("read before platforms: %v", err)
-		}
-		beforeCollabs, err := getCollabs(beforeDB)
-		if err != nil {
-			t.Fatalf("read before collabs: %v", err)
-		}
-		beforeLocations, _ := getTwitchLocations(beforeDB)
-		beforeGenders, _ := getAudienceGenders(beforeDB)
-		beforeAgeGenders, _ := getAudienceAgeGenders(beforeDB)
-		beforeMonthlyViews, _ := getMonthlyViews(beforeDB)
-		_ = beforeDB.Close()
-
-		existing, err := openDatabase(copyPath)
-		if err != nil {
-			t.Fatalf("openDatabase on %s: %v", candidate, err)
-		}
-		afterContent, err := getContent(existing)
-		if err != nil {
-			t.Fatalf("getContent on %s: %v", candidate, err)
-		}
-		afterPlatforms, err := getPlatforms(existing)
-		if err != nil {
-			t.Fatalf("getPlatforms on %s: %v", candidate, err)
-		}
-		afterCollabs, err := getCollabs(existing)
-		if err != nil {
-			t.Fatalf("getCollabs on %s: %v", candidate, err)
-		}
-		afterLocations, err := getTwitchLocations(existing)
-		if err != nil {
-			t.Fatalf("getTwitchLocations on %s: %v", candidate, err)
-		}
-		afterGenders, err := getAudienceGenders(existing)
-		if err != nil {
-			t.Fatalf("getAudienceGenders on %s: %v", candidate, err)
-		}
-		afterAgeGenders, err := getAudienceAgeGenders(existing)
-		if err != nil {
-			t.Fatalf("getAudienceAgeGenders on %s: %v", candidate, err)
-		}
-		afterMonthlyViews, err := getMonthlyViews(existing)
-		if err != nil {
-			t.Fatalf("getMonthlyViews on %s: %v", candidate, err)
-		}
-		_ = existing.Close()
-
-		for k, v := range beforeContent {
-			if k == "demographics_age" || k == "demographics_gender" || k == "demographics_location" || k == "twitch_avg_reach" {
-				continue
-			}
-			if afterContent[k] != v {
-				t.Fatalf("%s: content[%q] changed from %q to %q", candidate, k, v, afterContent[k])
-			}
-		}
-		if len(afterPlatforms) < len(beforePlatforms) {
-			t.Fatalf("%s: platforms lost: before=%d after=%d", candidate, len(beforePlatforms), len(afterPlatforms))
-		}
-		if len(afterCollabs) != len(beforeCollabs) {
-			t.Fatalf("%s: collabs count changed: before=%d after=%d", candidate, len(beforeCollabs), len(afterCollabs))
-		}
-		if len(afterLocations) != len(beforeLocations) {
-			t.Fatalf("%s: twitch_locations count changed: before=%d after=%d", candidate, len(beforeLocations), len(afterLocations))
-		}
-		if len(afterGenders) != len(beforeGenders) {
-			t.Fatalf("%s: audience_genders count changed: before=%d after=%d", candidate, len(beforeGenders), len(afterGenders))
-		}
-		if len(afterAgeGenders) != len(beforeAgeGenders) {
-			t.Fatalf("%s: audience_age_genders count changed: before=%d after=%d", candidate, len(beforeAgeGenders), len(afterAgeGenders))
-		}
-		if len(beforeMonthlyViews) > 0 && len(afterMonthlyViews) < len(beforeMonthlyViews) {
-			t.Fatalf("%s: monthly_views lost: before=%d after=%d", candidate, len(beforeMonthlyViews), len(afterMonthlyViews))
-		}
-	}
-}
-
-func TestParseEnvLine(t *testing.T) {
-	tests := []struct {
-		line    string
-		wantKey string
-		wantVal string
-		wantOK  bool
-	}{
-		{"# comment", "", "", false},
-		{"   ", "", "", false},
-		{"ADMIN_PASSWORD='p@$$w0rd!'", "ADMIN_PASSWORD", "p@$$w0rd!", true},
-		{`export FOO="hello\nworld"`, "FOO", "hello\nworld", true},
-		{"BAR=baz # inline comment", "BAR", "baz", true},
-		{"BAZ=foo#notcomment", "BAZ", "foo#notcomment", true},
-	}
-
-	for _, tc := range tests {
-		k, v, ok := parseEnvLine(tc.line)
-		if ok != tc.wantOK || k != tc.wantKey || v != tc.wantVal {
-			t.Fatalf("parseEnvLine(%q) = (%q, %q, %v), want (%q, %q, %v)",
-				tc.line, k, v, ok, tc.wantKey, tc.wantVal, tc.wantOK)
-		}
 	}
 }
