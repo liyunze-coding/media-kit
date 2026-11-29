@@ -1,0 +1,32 @@
+name: Delete Merged Branch
+
+on:
+  pull_request_target:
+    types: [closed]
+
+jobs:
+  delete-branch:
+    if: |
+      forgejo.event.pull_request.merged == true &&
+      forgejo.event.pull_request.head.repo.full_name == forgejo.repository &&
+      forgejo.event.pull_request.head.ref != forgejo.event.pull_request.base.ref &&
+      forgejo.event.pull_request.head.ref != forgejo.event.repository.default_branch
+    runs-on: native
+    steps:
+      - name: Delete merged branch
+        env:
+          API_URL: ${{ forgejo.api_url }}
+          REPO: ${{ forgejo.repository }}
+          BRANCH: ${{ forgejo.event.pull_request.head.ref }}
+          TOKEN: ${{ forgejo.token }}
+        run: |
+          status=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -X DELETE \
+            -H "Authorization: token ${TOKEN}" \
+            "${API_URL}/repos/${REPO}/branches/${BRANCH}")
+          if [ "$status" -eq 204 ] || [ "$status" -eq 404 ]; then
+            echo "Branch '${BRANCH}' deleted (HTTP ${status})."
+          else
+            echo "Failed to delete branch '${BRANCH}' (HTTP ${status})." >&2
+            exit 1
+          fi
