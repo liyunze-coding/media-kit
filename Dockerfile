@@ -15,7 +15,8 @@ WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 
-COPY backend/*.go ./
+COPY backend/ ./
+COPY backend/internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/media-kit .
 
 # ---- Runtime ----

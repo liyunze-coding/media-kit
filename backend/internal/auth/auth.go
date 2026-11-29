@@ -1,4 +1,4 @@
-package main
+package auth
 
 import (
 	"crypto/sha256"
@@ -17,7 +17,7 @@ func constantTimeEquals(a, b string) bool {
 	return subtle.ConstantTimeCompare(hashA[:], hashB[:]) == 1
 }
 
-func isAuthorized(cfg AppConfig, headers http.Header) bool {
+func IsAuthorized(expectedUser, expectedPassword string, headers http.Header) bool {
 	value := headers.Get("Authorization")
 	if !strings.HasPrefix(value, "Basic ") {
 		return false
@@ -36,7 +36,7 @@ func isAuthorized(cfg AppConfig, headers http.Header) bool {
 	decoded := string(decodedBytes)
 	user, pass, _ := strings.Cut(decoded, ":")
 
-	userOk := constantTimeEquals(user, cfg.AdminUser)
-	passOk := constantTimeEquals(pass, cfg.AdminPassword)
+	userOk := constantTimeEquals(user, expectedUser)
+	passOk := constantTimeEquals(pass, expectedPassword)
 	return userOk && passOk
 }

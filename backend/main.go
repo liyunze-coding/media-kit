@@ -11,11 +11,15 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"media-kit/backend/internal/config"
+	"media-kit/backend/internal/db"
+	"media-kit/backend/internal/server"
 )
 
 func main() {
-	loadEnvFile("")
-	cfg := loadConfig()
+	config.LoadEnvFile("")
+	cfg := config.Load()
 
 	dbDir := filepath.Dir(cfg.DatabasePath)
 	if dbDir != "" && dbDir != "." {
@@ -27,14 +31,14 @@ func main() {
 		log.Fatalf("create uploads directory: %v", err)
 	}
 
-	db, err := openDatabase(cfg.DatabasePath)
+	database, err := db.Open(cfg.DatabasePath)
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
-	defer db.Close()
+	defer database.Close()
 
-	app := createApp(AppDependencies{
-		DB:     db,
+	app := server.New(server.Dependencies{
+		DB:     database,
 		Config: cfg,
 	})
 

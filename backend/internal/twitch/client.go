@@ -1,4 +1,4 @@
-package main
+package twitch
 
 import (
 	"context"
@@ -10,6 +10,9 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"media-kit/backend/internal/cache"
+	"media-kit/backend/internal/config"
 )
 
 const (
@@ -23,41 +26,49 @@ type HTTPDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-type TwitchContext struct {
-	Cache      *Cache
-	Config     AppConfig
-	HTTPClient HTTPDoer
+type Client struct {
+	cache      *cache.Cache
+	config     config.Config
+	httpClient HTTPDoer
 }
 
-var defaultTwitchHTTPClient = &http.Client{Timeout: httpTimeout}
+var defaultHTTPClient = &http.Client{Timeout: httpTimeout}
 
-func (tc TwitchContext) client() HTTPDoer {
-	if tc.HTTPClient != nil {
-		return tc.HTTPClient
+func NewClient(cfg config.Config, c *cache.Cache, httpClient HTTPDoer) *Client {
+	return &Client{
+		cache:      c,
+		config:     cfg,
+		httpClient: httpClient,
 	}
-	return defaultTwitchHTTPClient
 }
 
-func getTwitch(ctx context.Context, tc TwitchContext) (map[string]any, error) {
-	if cached, ok := tc.Cache.Get(twitchCacheKey); ok {
+func (c *Client) doer() HTTPDoer {
+	if c.httpClient != nil {
+		return c.httpClient
+	}
+	return defaultHTTPClient
+}
+
+func (c *Client) Get(ctx context.Context) (map[string]any, error) {
+	if cached, ok := c.cache.Get(twitchCacheKey); ok {
 		if data, ok := cached.(map[string]any); ok {
 			return data, nil
 		}
 	}
 
-	data, err := fetchTwitch(ctx, tc)
+	data, err := c.fetch(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tc.Cache.Set(twitchCacheKey, data, twitchTTL)
+	c.cache.Set(twitchCacheKey, data, twitchTTL)
 	return data, nil
 }
 
-func fetchTwitch(ctx context.Context, tc TwitchContext) (map[string]any, error) {
-	clientID := tc.Config.TwitchClientID
-	clientSecret := tc.Config.TwitchClientSecret
-	login := tc.Config.TwitchLogin
+func (c *Client) fetch(ctx context.Context) (map[string]any, error) {
+	clientID := c.config.TwitchClientID
+	clientSecret := c.config.TwitchClientSecret
+	login := c.config.TwitchLogin
 
 	if clientID == "" || clientSecret == "" {
 		return map[string]any{
@@ -67,12 +78,12 @@ func fetchTwitch(ctx context.Context, tc TwitchContext) (map[string]any, error) 
 		}, nil
 	}
 
-	token, err := getTwitchToken(ctx, tc)
+	token, err := c.getToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	users, err := helixGet(ctx, tc, token, "https://api.twitch.tv/helix/users", map[string]string{
+	users, err := c.helixGet(ctx, token, "https://api.twitch.tv/helix/users", map[string]string{
 		"login": login,
 	})
 	if err != nil {
@@ -104,11 +115,11 @@ func fetchTwitch(ctx context.Context, tc TwitchContext) (map[string]any, error) 
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		followers = getFollowerCount(ctx, tc, token, userID)
+		followers = c.getFollowerCount(ctx, token, userID)
 	}()
 	go func() {
 		defer wg.Done()
-		res, err := helixGet(ctx, tc, token, "https://api.twitch.tv/helix/streams", map[string]string{
+		res, err := c.helixGet(ctx, token, "https://api.twitch.tv/helix/streams", map[string]string{
 			"user_id": userID,
 		})
 		if err == nil {
@@ -117,7 +128,7 @@ func fetchTwitch(ctx context.Context, tc TwitchContext) (map[string]any, error) 
 	}()
 	go func() {
 		defer wg.Done()
-		lastStream = getLastStream(ctx, tc, token, userID)
+		lastStream = c.getLastStream(ctx, token, userID)
 	}()
 	wg.Wait()
 
@@ -142,11 +153,11 @@ func fetchTwitch(ctx context.Context, tc TwitchContext) (map[string]any, error) 
 		"viewer_count":      mapValueOrNil(stream, "viewer_count"),
 		"started_at":        mapValueOrNil(stream, "started_at"),
 		"last_stream":       lastStream,
-		"updated_at":        nowSecs(),
+		"updated_at":        time.Now().Unix(),
 	}, nil
 }
 
-func getLastStream(ctx context.Context, tc TwitchContext, token, userID string) map[string]any {
+func (c *Client) getLastStream(ctx context.Context, token, userID string) map[string]any {
 	var (
 		videos   map[string]any
 		channels map[string]any
@@ -156,7 +167,7 @@ func getLastStream(ctx context.Context, tc TwitchContext, token, userID string) 
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		res, err := helixGet(ctx, tc, token, "https://api.twitch.tv/helix/videos", map[string]string{
+		res, err := c.helixGet(ctx, token, "https://api.twitch.tv/helix/videos", map[string]string{
 			"user_id": userID,
 			"type":    "archive",
 			"first":   "1",
@@ -167,7 +178,7 @@ func getLastStream(ctx context.Context, tc TwitchContext, token, userID string) 
 	}()
 	go func() {
 		defer wg.Done()
-		res, err := helixGet(ctx, tc, token, "https://api.twitch.tv/helix/channels", map[string]string{
+		res, err := c.helixGet(ctx, token, "https://api.twitch.tv/helix/channels", map[string]string{
 			"broadcaster_id": userID,
 		})
 		if err == nil {
@@ -199,10 +210,10 @@ func getLastStream(ctx context.Context, tc TwitchContext, token, userID string) 
 	}
 }
 
-func getFollowerCount(ctx context.Context, tc TwitchContext, token, userID string) int64 {
+func (c *Client) getFollowerCount(ctx context.Context, token, userID string) int64 {
 	// Get Users Follows was removed (410 Gone). Channel Followers returns `total`
 	// for app access tokens; the follower list itself requires a user token.
-	body, err := helixGet(ctx, tc, token, "https://api.twitch.tv/helix/channels/followers", map[string]string{
+	body, err := c.helixGet(ctx, token, "https://api.twitch.tv/helix/channels/followers", map[string]string{
 		"broadcaster_id": userID,
 		"first":          "1",
 	})
@@ -215,9 +226,8 @@ func getFollowerCount(ctx context.Context, tc TwitchContext, token, userID strin
 	return 0
 }
 
-func helixGet(
+func (c *Client) helixGet(
 	ctx context.Context,
-	tc TwitchContext,
 	token string,
 	baseURL string,
 	query map[string]string,
@@ -239,10 +249,10 @@ func helixGet(
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Client-Id", tc.Config.TwitchClientID)
+	req.Header.Set("Client-Id", c.config.TwitchClientID)
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	res, err := tc.client().Do(req)
+	res, err := c.doer().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -259,8 +269,8 @@ func helixGet(
 	return body, nil
 }
 
-func getTwitchToken(ctx context.Context, tc TwitchContext) (string, error) {
-	if cached, ok := tc.Cache.Get(tokenCacheKey); ok {
+func (c *Client) getToken(ctx context.Context) (string, error) {
+	if cached, ok := c.cache.Get(tokenCacheKey); ok {
 		if token, ok := cached.(string); ok && token != "" {
 			return token, nil
 		}
@@ -271,8 +281,8 @@ func getTwitchToken(ctx context.Context, tc TwitchContext) (string, error) {
 		return "", err
 	}
 	q := parsedURL.Query()
-	q.Set("client_id", tc.Config.TwitchClientID)
-	q.Set("client_secret", tc.Config.TwitchClientSecret)
+	q.Set("client_id", c.config.TwitchClientID)
+	q.Set("client_secret", c.config.TwitchClientSecret)
 	q.Set("grant_type", "client_credentials")
 	parsedURL.RawQuery = q.Encode()
 
@@ -284,7 +294,7 @@ func getTwitchToken(ctx context.Context, tc TwitchContext) (string, error) {
 		return "", err
 	}
 
-	res, err := tc.client().Do(req)
+	res, err := c.doer().Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -309,7 +319,7 @@ func getTwitchToken(ctx context.Context, tc TwitchContext) (string, error) {
 		expiresIn = v
 	}
 	ttlSecs := max(60, int(math.Floor(expiresIn))-60)
-	tc.Cache.Set(tokenCacheKey, token, time.Duration(ttlSecs)*time.Second)
+	c.cache.Set(tokenCacheKey, token, time.Duration(ttlSecs)*time.Second)
 
 	return token, nil
 }
