@@ -23,6 +23,12 @@ jobs:
           EOF
           chmod 600 .env
 
+      - name: Show workspace
+        run: |
+          echo "Workspace: $FORGEJO_WORKSPACE"
+          pwd
+          ls -la
+
       - name: Build and deploy
         run: |
           echo "Starting Docker Compose..."

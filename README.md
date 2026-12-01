@@ -48,6 +48,16 @@ cp .env.example .env
 
 ## Local development (no Docker)
 
+If you use [Nix](https://nixos.org/) with flakes enabled, enter the reproducible dev
+shell (provides Go, Bun, Node.js, SQLite, and `gopls`):
+
+```bash
+nix develop
+```
+
+If you also use [direnv](https://direnv.net/), run `direnv allow` once to load the
+environment automatically.
+
 Install dependencies and run the backend and frontend in two terminals:
 
 ```bash
